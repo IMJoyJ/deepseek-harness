@@ -232,6 +232,14 @@ export interface LlmProviderInfo {
   id: string
   /** Human-readable provider name for selectors and diagnostics. */
   name: string
+  /**
+   * Adapter-resolved endpoint root for this route, when the adapter exposes
+   * one — the configured `baseURL` or the installed catalog's. Host-side
+   * diagnostics and quota probes consume it; it stays off every model-visible
+   * surface because a request's endpoint is deployment routing, not model
+   * input. Absent means the adapter does not disclose one.
+   */
+  baseURL?: string
 }
 
 /** Merge-extensible provider model modality vocabulary. */

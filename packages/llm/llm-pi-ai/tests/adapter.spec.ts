@@ -264,13 +264,26 @@ describe('PiAiAdapter provider routing', () => {
       baseURL: 'https://acme.test/v1',
       models: [{ id: 'acme-large' }],
     } })
-    expect(adapter.providerInfo('acme-gateway')).toEqual({ id: 'acme-gateway', name: 'Acme Gateway' })
+    expect(adapter.providerInfo('acme-gateway')).toEqual({
+      id: 'acme-gateway',
+      name: 'Acme Gateway',
+      baseURL: 'https://acme.test/v1',
+    })
 
     // The registry and the profiles can disagree for a moment: a refused
     // registration swap leaves the previous routes serving while resolution
     // has already moved on, so a selector may ask about a route the current
     // profiles no longer describe. It gets the key rather than nothing.
     expect(adapter.providerInfo('departed')).toEqual({ id: 'departed', name: 'departed' })
+  })
+
+  it('discloses the installed catalog endpoint for a catalog route with no configured baseURL', () => {
+    const adapter = adapterOf({ deepseek: { apiKeyEnv: 'PI_TEST_KEY' } })
+    expect(adapter.providerInfo('deepseek')).toEqual({
+      id: 'deepseek',
+      name: 'deepseek',
+      baseURL: 'https://api.deepseek.com',
+    })
   })
 
   it('reports unsupported stop sequences rather than silently ignoring them', async () => {
@@ -552,8 +565,8 @@ describe('provider profile lifecycle', () => {
       },
     })
     expect(ctx.llm.listProviders()).toEqual([
-      { id: 'openai', name: 'openai' },
-      { id: 'anthropic', name: 'anthropic' },
+      { id: 'openai', name: 'openai', baseURL: 'https://api.openai.com/v1' },
+      { id: 'anthropic', name: 'anthropic', baseURL: 'https://api.anthropic.com' },
     ])
     expect(ctx.llm.providerRetryPolicy('openai')).toEqual({
       mode: 'always',

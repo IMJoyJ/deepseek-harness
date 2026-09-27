@@ -324,10 +324,20 @@ export class PiAiAdapter extends LlmAdapter {
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
+    const snapshot = this.current()
+    const profile = snapshot.profiles.get(provider)
+    if (profile === undefined) return { id: provider, name: provider }
+    // The configured endpoint wins; a catalog route's endpoint lives on its
+    // models, so the first listed model answers for the route.
+    const baseURL = profile.baseURL ?? snapshot.models.getModels(provider)[0]?.baseUrl
     // The configured name, not the route key: `displayName` exists so a
     // deployment can label a route, and a label only the configuration surface
     // reads would leave every selector showing the raw key.
-    return { id: provider, name: this.current().profiles.get(provider)?.displayName ?? provider }
+    return {
+      id: provider,
+      name: profile.displayName,
+      ...baseURL === undefined || baseURL.length === 0 ? {} : { baseURL },
+    }
   }
 
   override providerRetryPolicy(provider: string): ResolvedRetryPolicy | undefined {

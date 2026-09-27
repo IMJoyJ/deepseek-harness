@@ -730,6 +730,21 @@ describe('LlmRuntime', () => {
     await expect(ctx.llm.resolveModelInfo('missing', 'm')).rejects.toMatchObject({ code: 'NO_ADAPTER' })
   })
 
+  it('carries an adapter-disclosed baseURL through listProviders and rejects an empty one', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['endpoint'], new CatalogAdapter(
+      { id: 'endpoint', name: 'Endpoint', baseURL: 'https://api.example/v1' },
+      [],
+    ))
+    expect(ctx.llm.listProviders()).toEqual([{ id: 'endpoint', name: 'Endpoint', baseURL: 'https://api.example/v1' }])
+
+    expect(() => ctx.llm.registerAdapter(['bad'], new CatalogAdapter(
+      { id: 'bad', name: 'Bad', baseURL: '' },
+      [],
+    ))).toThrow('empty baseURL')
+  })
+
   it.each([
     [{ provider: 1, id: 'model', name: 'Model' }, 'non-string provider'],
     [{ provider: 'other', id: 'model', name: 'Model' }, 'mismatched provider'],
