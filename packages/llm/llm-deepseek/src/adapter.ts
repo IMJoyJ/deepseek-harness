@@ -31,7 +31,21 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     this.files = dependencies.resolveFiles?.() ?? new DeepSeekFileStore()
   }
 
-  override providerInfo(provider: string) { return { id: provider, name: this.dependencies.providerName ?? 'DeepSeek' } }
+  override providerInfo(provider: string) {
+    // options() throws while the connection is unconfigured; an info query
+    // must still answer, so the endpoint simply stays undisclosed then.
+    let baseURL: string | undefined
+    try {
+      baseURL = this.dependencies.options().baseURL
+    } catch (error) {
+      void error
+    }
+    return {
+      id: provider,
+      name: this.dependencies.providerName ?? 'DeepSeek',
+      ...baseURL === undefined ? {} : { baseURL },
+    }
+  }
   override providerRetryPolicy(_provider: string) { return this.dependencies.options().retryPolicy }
   override async listModels(provider: string) {
     return this.dependencies.discoverModels?.(provider) ?? []
