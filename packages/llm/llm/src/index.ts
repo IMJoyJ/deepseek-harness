@@ -446,12 +446,15 @@ export class LlmRuntime extends TypertRemoteService {
       if (typeof info.id !== 'string' || info.id !== provider || typeof info.name !== 'string' || info.name.length === 0) {
         throw new LlmError(`adapter metadata for provider "${provider}" must preserve its id and have a non-empty name`, 'INVALID_ADAPTER')
       }
+      if (info.baseURL !== undefined && info.baseURL.length === 0) {
+        throw new LlmError(`adapter metadata for provider "${provider}" carries an empty baseURL`, 'INVALID_ADAPTER')
+      }
       unique.add(provider)
       const retryPolicy = adapter.providerRetryPolicy(provider)
         ?? resolveRetryPolicy(undefined, `llm: provider "${provider}" retryPolicy`)
       registrations.push({
         adapter,
-        provider: { id: info.id, name: info.name },
+        provider: { id: info.id, name: info.name, ...info.baseURL === undefined ? {} : { baseURL: info.baseURL } },
         retryPolicy,
       })
     }
