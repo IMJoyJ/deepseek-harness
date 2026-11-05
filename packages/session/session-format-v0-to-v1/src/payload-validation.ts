@@ -149,6 +149,7 @@ export function assertReleasedPayloadSemantics(event: SessionFormatEvent, versio
       return
     case 'permission/preset':
       nonEmptyString(data['preset'], `${label} preset`)
+      if (data['origin'] !== undefined) nonEmptyString(data['origin'], `${label} origin`)
       return
     case 'plan/mode':
       booleanValue(data['active'], `${label} active`)
