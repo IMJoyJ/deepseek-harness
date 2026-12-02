@@ -483,7 +483,7 @@ describe('Chat inject API', () => {
       await row.openCompaction(42, signal)
       expect(b.events).toHaveBeenLastCalledWith({ address: { kind: 'session', sessionId: ROOT }, throughSeq: 42, maxMessages: 1 }, expect.any(AbortSignal))
       expect(b.sidebarRight.openContent).toHaveBeenCalledWith('compaction-summary',
-        { summaryMarkdown: '# Summary' }, { key: JSON.stringify([ROOT, 42]) })
+        { summaryMarkdown: '# Summary', summarySeq: 42 }, { key: JSON.stringify([ROOT, 42]) })
       const child = { parentSessionId: 'parent/1' as SessionId, childSessionId: ROOT, mode: 'continuable' as const }
       vi.spyOn(b.runtime.ctx.sessions, 'subagentAddress').mockReturnValue(child)
       await row.openCompaction(42, signal)

@@ -73,11 +73,28 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 
   interface SidebarRightTabParamsMap {
     /** Transient Markdown supplied when a compaction row is opened. */
-    'compaction-summary': { readonly summaryMarkdown: string }
+    'compaction-summary': { readonly summaryMarkdown: string; readonly summarySeq?: number }
   }
 }
 
+/** Owner props supplied to compaction-summary action contributions. */
+export interface CompactionSummaryActionOwnerProps {
+  /** Sequence of the recorded `compaction/summary` event, when known. */
+  readonly summarySeq?: number
+  /** Current Markdown summary shown in the tab. */
+  readonly summaryMarkdown: string
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotMap {
+    /** Ordered actions/editors rendered above the compaction summary Markdown body. */
+    'sidebar.right.tab.compaction-summary.actions': {
+      kind: 'list'
+      scope: 'session'
+      owner: CompactionSummaryActionOwnerProps
+    }
+  }
+
   interface LocaleNamespaceMap {
     /** Text-preview progress, paging, change, control, and failure lines. */
     sidebarDocumentPreview: import('./locales.ts').SidebarDocumentPreviewKey
@@ -145,6 +162,9 @@ export function apply(ctx: ClientContext, config: SyncedConfig<DocumentPreviewCo
   }), 'ui-sidebar-documentpreview: compaction summaries')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: summaryId, locale: 'documentMarkdown',
+    children: {
+      'sidebar.right.tab.compaction-summary.actions': { kind: 'list', scope: 'session' },
+    },
   }, SummaryPreview)), 'ui-sidebar-documentpreview: summary body')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: summaryId, locale: 'documentMarkdown',

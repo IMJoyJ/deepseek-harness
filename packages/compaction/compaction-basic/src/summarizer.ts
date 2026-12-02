@@ -67,6 +67,7 @@ const COMPACTION_INSTRUCTION = [
   '- Do NOT mention this summarization request or that the context was compacted.',
   '- Output only the checkpoint text: do not call any tool or take any other action.',
   `- If the conversation already contains a ${SUMMARY_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.`,
+  '- If a prior checkpoint contains a "## Pinned" section (user-pinned facts, character/world rules, or hard constraints), preserve that "## Pinned" section verbatim at the end of your output unless the user explicitly contradicts or removes an item in later messages.',
 ].join('\n')
 
 /** Framing that makes the replacement user message established context. */
