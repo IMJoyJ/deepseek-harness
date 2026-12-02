@@ -309,6 +309,7 @@ export class AgentLoop extends Service implements AgentFactory {
   private readonly ownership: FactoryOwnership
   /** Plain holder prevents Cordis from re-tracing the factory's dependency context through a caller shadow. */
   private readonly runtime: { ctx: Context }
+  private readonly disposers = new Map<SessionId, () => Promise<void>>()
   private modelProjectionHandle!: ProjectionHandle<ModelSelectionProjectionState>
   private inboxProjectionHandle!: ProjectionHandle<InboxProjectionState>
 
@@ -539,6 +540,7 @@ export class AgentLoop extends Service implements AgentFactory {
         detachAgent?.()
         detachSession?.()
       } finally {
+        if (this.disposers.get(id) === dispose) this.disposers.delete(id)
         untrack()
       }
       throwCollectedFailures(failures, `agent "${id}" disposal failed`)
@@ -552,6 +554,7 @@ export class AgentLoop extends Service implements AgentFactory {
         await Promise.all([unfollowOwner(), unfollowScope?.()])
       }
     }
+    this.disposers.set(id, dispose)
     const untrack = this.ownership.track(dispose)
     try {
       assertAgentOptions(agentOptions)
@@ -595,6 +598,7 @@ export class AgentLoop extends Service implements AgentFactory {
       }, `agentLoop.lifecycle(${id})`)
     } catch (error: unknown) {
       machineReady.resolve()
+      if (this.disposers.get(id) === dispose) this.disposers.delete(id)
       untrack()
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
@@ -840,6 +844,19 @@ export class AgentLoop extends Service implements AgentFactory {
     })()
     this.ownership.trackWrapper(published)
     return published
+  }
+
+  /**
+   * Stop and dispose the live agent owned by this loop for `id`, draining its
+   * scope and closing its persistence write handle before returning.
+   * @param id - shared agent/session identity to dispose.
+   * @returns `true` when an active agent was found and disposed, or `false` when none was active.
+   */
+  async dispose(id: SessionId): Promise<boolean> {
+    const dispose = this.disposers.get(id)
+    if (dispose === undefined) return false
+    await dispose()
+    return true
   }
 }
 

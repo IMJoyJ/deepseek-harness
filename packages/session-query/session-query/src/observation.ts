@@ -249,6 +249,15 @@ export class SessionObservationReader {
     }
   }
 
+  /**
+   * Drop any cached cold preparation for `sessionId` so removed sessions are never reused.
+   * Active leases retain their own reference until disposed.
+   * @param sessionId - Session identity to evict from the cold cache.
+   */
+  evict(sessionId: SessionId): void {
+    this.cache.delete(sessionId)
+  }
+
   /** Build one disposable lease over a cached entry, pinning it until every lease releases. */
   private preparedLease(
     sessionId: SessionId,

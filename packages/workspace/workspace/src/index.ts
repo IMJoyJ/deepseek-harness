@@ -239,6 +239,12 @@ export class WorkspaceRegistry extends Service {
     }
 
     await this.indexLiveSessions()
+    this.ctx.on('session-persistence/removed', (sessionId) => {
+      this.headers.delete(sessionId)
+      this.sessionPaths.delete(sessionId)
+      this.missingSessionPaths.delete(sessionId)
+      this.invalidSessionPaths.delete(sessionId)
+    })
     this.validateStoredState(this.requireState())
     this.rebuildEntities()
     this.reportFilteredCandidates()

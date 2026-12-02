@@ -15,7 +15,7 @@ import {
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
 import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { createHash, randomBytes } from 'node:crypto'
@@ -23,12 +23,13 @@ import pLimit, { type LimitFunction } from 'p-limit'
 import {
   SessionPersistence, SessionFormatUnsupportedError,
   SessionPersistenceCorruptionError,
-  SessionAlreadyExistsError, SessionPersistenceNotFoundError,
+  SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionPersistenceNotFoundError,
   assertStoredId, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents,
   type SessionAccess, type SessionHandle,
   type SessionHandleReadResult,
   type SessionLocation, type SessionPersistenceCreateOptions,
   type SessionPersistenceListOptions, type SessionPersistenceOpenOptions,
+  type SessionPersistenceRemoveOptions,
   type SessionPersistenceSnapshot, type SessionPersistenceStatOptions,
   type SessionPersistenceRevision as PersistenceRevision,
 } from '@deepseek-ai/dsh-session-persistence'
@@ -244,6 +245,21 @@ function corpusDigest(revisions: ReadonlyArray<readonly [string, string]>): stri
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
 function isENOENT(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+}
+
+/** Remove a session directory with bounded retries for transient Windows EBUSY/EPERM lock release lag. */
+async function removeDirWithRetry(dir: string): Promise<void> {
+  const retryable = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY'])
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      return
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException | null)?.code
+      if (attempt >= 8 || code === undefined || !retryable.has(code)) throw error
+      await new Promise(resolveTimer => setTimeout(resolveTimer, Math.min(25 * (attempt + 1), 200)))
+    }
+  }
 }
 
 /**
@@ -564,6 +580,57 @@ export class JsonlSessionPersistence extends SessionPersistence {
    */
   flush(): Promise<void> {
     return this.tracker.flushAll()
+  }
+
+  /**
+   * Remove one stored JSONL session directory and clear in-process caches.
+   * Rejects with {@link SessionAlreadyOwnedError} while an active write handle
+   * owns `id`. Emits `session-persistence/removed` when a session was removed.
+   * @param id - stored session identity to remove.
+   * @param options - optional cancellation.
+   * @returns `true` when the session was removed, or `false` when it was already absent.
+   */
+  override async remove(
+    id: SessionId,
+    options?: SessionPersistenceRemoveOptions,
+  ): Promise<boolean> {
+    options?.signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    options?.signal?.throwIfAborted()
+    await this.tracker.closeCompletion(id)
+    options?.signal?.throwIfAborted()
+    if (this.tracker.hasWriter(id)) throw new SessionAlreadyOwnedError(id)
+    this.tracker.claimWrite(id)
+    let removed = false
+    try {
+      this.coldLogMemo.delete(id)
+      const prep = this.migrationPreparations.get(id)
+      if (prep !== undefined) {
+        prep.controller.abort(new Error(`session "${id}" removed`))
+        this.migrationPreparations.delete(id)
+      }
+      if (this.tracker.dropPending(id)) {
+        removed = true
+      } else {
+        const selected = await this.findLog(id, options?.signal)
+        if (selected !== undefined) {
+          const dir = dirname(selected.currentPath)
+          if (basename(dir) !== encodeSegment(id)) {
+            throw new Error(`refusing to remove unexpected session directory "${dir}" for "${id}"`)
+          }
+          // Verify no other process holds the cross-process write lease, then
+          // release the lock file handle before removing the directory (Windows).
+          const lease = await SessionWriteLease.acquire(dir, id)
+          await lease.release()
+          await removeDirWithRetry(dir)
+          removed = true
+        }
+      }
+    } finally {
+      this.tracker.releaseClaim(id)
+    }
+    if (removed) this.ctx.emit('session-persistence/removed', id)
+    return removed
   }
 
   /**

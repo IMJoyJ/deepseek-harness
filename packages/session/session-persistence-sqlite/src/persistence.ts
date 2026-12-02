@@ -10,7 +10,8 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { SessionPersistence, SessionAlreadyExistsError, SessionPersistenceNotFoundError, materializeCreateHeader } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceOpenOptions,
-  SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
+  SessionPersistenceRemoveOptions, SessionPersistenceStatOptions, SessionPersistenceListOptions,
+  SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { publishNewFileWin32, ensureDurableDirectoryWin32 } from './win32.ts'
@@ -245,6 +246,33 @@ export class SqliteSessionPersistence extends SessionPersistence {
   }
 
   async flush(): Promise<void> { await this.sqlite.flush() }
+
+  /**
+   * Remove one stored Session from SQLite (preserving shared immutable segments
+   * for child forks), clear its routing marker, and remove any unmigrated JSONL
+   * artifact under the same id. Removes the routing marker before deleting the
+   * SQLite row so a crash between steps never leaves an orphaned route marker.
+   * @param id - Session identity to remove.
+   * @param options - optional cancellation.
+   * @returns `true` when a stored Session was removed, or `false` when absent.
+   */
+  override async remove(id: SessionId, options?: SessionPersistenceRemoveOptions): Promise<boolean> {
+    options?.signal?.throwIfAborted()
+    await this.sqlite.assertNotOwned(id, options?.signal)
+    options?.signal?.throwIfAborted()
+    // Crash-safe order: remove routing marker first so list() never observes
+    // a routing record without its SQLite row.
+    await rm(this.markerPath(id), { force: true })
+    this.publishedRoutes.delete(id)
+    const removedSqlite = await this.sqlite.remove(id, options?.signal)
+    const removedJsonl = (await this.jsonl.remove?.(id, options)) ?? false
+    // `this.jsonl.remove` already emits `session-persistence/removed` on the
+    // shared Cordis event bus when it removes a legacy artifact.
+    if (removedSqlite && !removedJsonl) {
+      this.ctx.emit('session-persistence/removed', id)
+    }
+    return removedSqlite || removedJsonl
+  }
 
   /**
    * Reclaim unused SQLite pages and truncate the WAL on an isolated worker connection.

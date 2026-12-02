@@ -1444,6 +1444,46 @@ export class SqliteStore {
    */
   reportFailure(id: SessionId, error: unknown): void { this.report(id, error) }
 
+  /**
+   * Verify no active in-process writer or pending creation holds `id`, waiting
+   * for any closing writer to finish draining first.
+   * @param id - Session identity to check.
+   * @param signal - optional cancellation.
+   * @throws {SessionAlreadyOwnedError} while a write handle or create owns `id`.
+   */
+  async assertNotOwned(id: SessionId, signal?: AbortSignal): Promise<void> {
+    this.check(); signal?.throwIfAborted()
+    await this.writers.get(id)?.closeCompletion
+    this.check(); signal?.throwIfAborted()
+    if (this.writers.has(id) || this.creating.has(id)) throw new SessionAlreadyOwnedError(id)
+  }
+
+  /**
+   * Remove a Session head row from SQLite while preserving immutable shared
+   * segments so child forks sharing its prefix remain readable.
+   * @param id - Session identity to remove.
+   * @param signal - optional cancellation.
+   * @returns `true` when a stored or pending Session was removed, or `false` when absent.
+   */
+  async remove(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    await this.assertNotOwned(id, signal)
+    if (this.pendingCreates.delete(id)) {
+      this.chains.delete(id)
+      return true
+    }
+    if (!await this.exists()) return false
+    const db = await this.database()
+    this.check(); signal?.throwIfAborted()
+    return await this.commit(db, () => {
+      this.check(); signal?.throwIfAborted()
+      if (this.writers.has(id) || this.creating.has(id)) throw new SessionAlreadyOwnedError(id)
+      if (this.row(db, id) === undefined) return false
+      this.statement(db, 'store/delete-session').run(id)
+      this.chains.delete(id)
+      return true
+    })
+  }
+
   /** Join all admitted writer operations; commits already use FULL synchronous durability. */
   async flush(): Promise<void> {
     this.check()

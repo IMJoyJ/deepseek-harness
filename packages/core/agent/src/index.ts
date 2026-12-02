@@ -214,6 +214,13 @@ export interface AgentFactory {
    * @returns the owned handle after setup, both announcements, and loop start complete.
    */
   resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>
+  /**
+   * Stop and dispose the live agent owned by this factory for `id`, draining
+   * its scope and closing its persistence write handle before returning.
+   * @param id - shared agent/session identity to tear down.
+   * @returns `true` when a live agent was found and disposed, or `false` when none was active.
+   */
+  dispose?(id: SessionId): Promise<boolean>
 }
 
 /** Thrown when create/resume is called before an agent factory is registered. */
@@ -443,6 +450,19 @@ export class AgentRegistry extends Service {
     const receiver = getTraceable(ownerCtx, target)
     // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
     return Reflect.apply(target.resume, receiver, [ownerCtx, options])
+  }
+
+  /**
+   * Stop and dispose a live agent created through the registered factory,
+   * draining its turn, scope, and persistence write handle before returning.
+   * Safe to call when no agent is active for `id` (returns `false`).
+   * @param id - shared agent/session identity to dispose.
+   * @returns `true` when a live factory-owned agent was disposed, or `false` when none was active.
+   */
+  async dispose(id: SessionId): Promise<boolean> {
+    const factory = this.factory?.target
+    if (factory?.dispose === undefined) return false
+    return await factory.dispose(id)
   }
 
   /**

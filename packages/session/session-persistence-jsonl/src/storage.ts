@@ -453,6 +453,24 @@ export class JsonlBackendTracker {
   }
 
   /**
+   * Whether this process currently owns or is claiming a write handle for `id`.
+   * @param id - the session to test.
+   * @returns true while a write handle or write claim is active.
+   */
+  hasWriter(id: SessionId): boolean {
+    return this.writers.has(id)
+  }
+
+  /**
+   * Drop an unmaterialized pending session entry during removal.
+   * @param id - the pending session to drop.
+   * @returns true when a pending entry existed and was removed.
+   */
+  dropPending(id: SessionId): boolean {
+    return this.pending.delete(id)
+  }
+
+  /**
    * Whether this process still tracks a created-but-unmaterialized session.
    * @param id - the session to test.
    * @returns true while the pending entry exists.
