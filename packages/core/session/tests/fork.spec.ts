@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, type ToolCallId, createMessage } from '@deepseek-ai/dsh-llm'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionForkError, type SessionId, SessionLogOffset, SessionSeq, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
+import SessionStore, { buildForkSeed, Session, SessionForkError, type SessionId, SessionLogOffset, SessionSeq, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SurfaceEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -469,5 +469,95 @@ describe('fork boundaries around a surface replacement', () => {
       type: 'turn/end',
       data: { turn: 2, reason: { kind: 'forked' } },
     })
+  })
+})
+
+describe('buildForkSeed options (tail and closerCause)', () => {
+  it('appends child-owned tail events after session/end-seed and skips synthetic closers when tail closes the turn', async () => {
+    const { ctx } = await setup()
+    const source = ctx.sessions.create(brandString<SessionId>('asst-edit-source'))
+    source.append('turn/start', { turn: 1 })
+    source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Tell me a story' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const stepStart = source.append('step/start', { turn: 1, step: 1 })
+    source.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        source: { kind: 'model', provider: 'mock', model: 'mock-1' },
+        content: [
+          { type: 'reasoning', text: 'original thought' },
+          { type: 'text', text: 'original reply' },
+        ],
+      }),
+      stream: [],
+    }, { surfaceOp: 'append' })
+    source.append('step/end', { turn: 1, step: 1 })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const now = Date.now()
+    const replacementMessage = createMessage({
+      role: 'assistant',
+      source: { kind: 'model', provider: 'mock', model: 'mock-1' },
+      content: [
+        { type: 'reasoning', text: 'edited thought' },
+        { type: 'text', text: 'edited reply' },
+      ],
+    })
+    const seed = buildForkSeed(source.snapshotEvents(), stepStart.seq, {
+      tail: [
+        {
+          type: 'assistant/message',
+          time: now,
+          surfaceOp: 'append',
+          data: { turn: 1, step: 1, message: replacementMessage, stream: [] },
+        },
+        { type: 'step/end', time: now, data: { turn: 1, step: 1 } },
+        { type: 'turn/end', time: now, data: { turn: 1, reason: { kind: 'completed' } } },
+        { type: 'message-tree/version', time: now, ignorable: true, data: { operation: 'edit-assistant' } },
+      ],
+    })
+
+    const inheritedCount = SessionLogOffset(stepStart.seq + 1)
+    const child = ctx.sessions.create(brandString<SessionId>('asst-edit-child'), {
+      seed,
+      inheritedEventCount: inheritedCount,
+      meta: { isSeeded: true, parentSession: source.id },
+    })
+
+    expect(child.inheritedEventCount).toBe(inheritedCount)
+    expect(child.snapshotEvents()[inheritedCount]).toMatchObject({
+      type: 'session/end-seed',
+      data: { inherited: true },
+    })
+    // No extra synthetic forked turn/end should be emitted because tail already closed turn 1.
+    const turnEnds = child.snapshotEvents().filter(e => e.type === 'turn/end')
+    expect(turnEnds).toHaveLength(1)
+    expect(turnEnds[0]).toMatchObject({ data: { turn: 1, reason: { kind: 'completed' } } })
+    expect(child.deriveMessages().map(m => m.content)).toEqual([
+      [{ type: 'text', text: 'Tell me a story' }],
+      [{ type: 'reasoning', text: 'edited thought' }, { type: 'text', text: 'edited reply' }],
+    ])
+  })
+
+  it('closes an unclosed tail using closerCause when provided', async () => {
+    const { ctx } = await setup()
+    const source = ctx.sessions.create(brandString<SessionId>('open-tail-source'))
+    source.append('turn/start', { turn: 1 })
+    const userEvent = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Hello' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const seed = buildForkSeed(source.snapshotEvents(), userEvent.seq, {
+      tail: [{ type: 'plugin:test/marker', time: userEvent.time, ignorable: true, data: { tag: 1 } }],
+      closerCause: { kind: 'interrupted' },
+    })
+
+    expect(seed.at(-2)).toMatchObject({ type: 'plugin:test/marker', ignorable: true, data: { tag: 1 } })
+    expect(seed.at(-1)).toMatchObject({ type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } })
   })
 })
