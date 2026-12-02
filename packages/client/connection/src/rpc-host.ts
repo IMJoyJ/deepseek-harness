@@ -203,7 +203,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
       },
     }
     return owner.effect(() => {
-      const webServer = owner.get('webServer')
+      const webServer = owner.get('webServer') ?? this.owner[Context.root].get('webServer')
       if (webServer === undefined) throw new Error('connection: RPC channels require a WebServer')
       return webServer.register(route)
     }, `client-connection: ${channel} rpc channel`)
