@@ -17,6 +17,7 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { WeakMapWithValues } from '@deepseek-ai/dsh-util-values'
 import { ModelCatalogDirectory } from './catalog.ts'
 import { ModelDirectory } from './directory.ts'
@@ -39,12 +40,23 @@ export class ModelDirectoryResolver extends Service {
 
   private readonly live: LiveState = { directories: new WeakMapWithValues() }
   private readonly catalog: ModelCatalogDirectory
+  /**
+   * Host session/subagent Remote namespaces captured on the construction
+   * context. Methods run behind the caller-ctx tracker, whose scopes (the
+   * slots/commandUi inject scopes at the call sites) do not declare these
+   * sibling-provided subservices — reading `this.ctx.remote.session` or
+   * `this.ctx.remote.subagents` there throws "cannot get property without inject".
+   */
+  private readonly sessionRemote: Pick<TypertClientRemote['session'], 'selectModel'>
+  private readonly subagentsRemote: Pick<TypertClientRemote['subagents'], 'selectModelByUser'>
 
   /**
    * @param ctx - owning root context (the service registers itself as `models`).
    */
   constructor(ctx: Context) {
     super(ctx, 'modelDirectories')
+    this.sessionRemote = ctx.remote.session
+    this.subagentsRemote = ctx.remote.subagents
     this.catalog = new ModelCatalogDirectory(ctx)
     void this.catalog.load().catch(() => { /* selectors expose the shared error */ })
     ctx.on('connection/reset', () => {
@@ -77,8 +89,8 @@ export class ModelDirectoryResolver extends Service {
       (selection) => {
         const address = sessions.subagentAddress(sessionId)
         return address === undefined
-          ? this.ctx.remote.session.selectModel({ sessionId, ...selection })
-          : this.ctx.remote.subagents.selectModelByUser({
+          ? this.sessionRemote.selectModel({ sessionId, ...selection })
+          : this.subagentsRemote.selectModelByUser({
             childSessionId: sessionId, ...selection,
           })
       },
