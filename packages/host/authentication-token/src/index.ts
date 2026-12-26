@@ -7,7 +7,7 @@ import type { LogoutFailure, LogoutMode } from '@deepseek-ai/dsh-device-hub/type
 import { CONNECT_PATH } from '@deepseek-ai/dsh-client-connection'
 import type { ConnectionTrustRequest, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { BrowserAuth, browserDeviceIdentity } from './browser-auth.ts'
+import { BrowserAuth, browserDeviceIdentity, isLoopbackDangerBypass } from './browser-auth.ts'
 import { TokenLogins } from './login-management.ts'
 import { TokenLoginPeers } from './login-peers.ts'
 import { openLoginStore } from './login-store.ts'
@@ -82,7 +82,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return peers.admit(request, browser, browserDeviceIdentity(browser, request, secure))
       }
       const id = auth.authenticateApi(request, secure)
-      return id === undefined ? undefined : apiPeers.get(id)
+      if (id !== undefined) return apiPeers.get(id)
+      // Bypass index/RPC/upgrade on loopback in danger-full-access mode without fabricating a device login.
+      if (isLoopbackDangerBypass(request)) return ctx.connection.browserPeer
+      return undefined
     },
   })
   ctx.inject(['webServer'], (webCtx) => {

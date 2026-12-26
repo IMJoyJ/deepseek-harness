@@ -190,6 +190,50 @@ function cookieName(authority: string): string {
   return COOKIE_PREFIX + encodeBase64Url(createHash('sha256').update(authority).digest())
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  if (lower === 'localhost' || lower === '[::1]') return true
+  const parts = lower.split('.')
+  return parts.length === 4
+    && parts[0] === '127'
+    && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
+
+function authorityHostname(authority: string): string {
+  if (authority.startsWith('[')) {
+    const end = authority.indexOf(']')
+    return end === -1 ? authority : authority.slice(0, end + 1)
+  }
+  const colon = authority.indexOf(':')
+  return colon === -1 ? authority : authority.slice(0, colon)
+}
+
+function isLoopbackRemoteAddress(remoteAddress: string): boolean {
+  const lower = remoteAddress.toLowerCase()
+  if (lower === '::1') return true
+  const ipv4 = lower.startsWith('::ffff:') ? lower.slice(7) : lower
+  return isLoopbackHostname(ipv4)
+}
+
+/**
+ * Deployments launched with full user authority (`danger-full-access`) treat
+ * loopback-only clients as trusted; index, RPC, and WebSocket upgrades share
+ * this single rule so a page that loads cannot wedge into an
+ * authentication-reconnect loop.
+ * @param request - request headers and optional carrier socket facts.
+ * @returns true when `DSH_PERMISSION_MODE` is `danger-full-access` and the request targets loopback.
+ */
+export function isLoopbackDangerBypass(request: ConnectionTrustRequest): boolean {
+  if (process.env.DSH_PERMISSION_MODE !== 'danger-full-access') return false
+  const authority = header(request.headers, 'host')
+  if (authority === undefined || !isLoopbackHostname(authorityHostname(authority))) return false
+  const socket = request.socket
+  if (socket !== undefined && 'remoteAddress' in socket && typeof socket.remoteAddress === 'string') {
+    return isLoopbackRemoteAddress(socket.remoteAddress)
+  }
+  return true
+}
+
 /** Split a Cookie header into name and value pairs without implementing general Cookie decoding. */
 function cookiePairs(headerValue: string): [name: string, value: string][] {
   const pairs: [string, string][] = []
@@ -421,6 +465,12 @@ export class BrowserAuth {
       return this.exchange(req, res, secure, authority, renewal)
     }
     if (browser?.state === 'allowed') {
+      if (!tokens.length) return true
+      res.writeHead(303, { 'cache-control': 'no-store', 'location': './', 'referrer-policy': 'no-referrer' })
+      res.end()
+      return false
+    }
+    if (isLoopbackDangerBypass(req)) {
       if (!tokens.length) return true
       res.writeHead(303, { 'cache-control': 'no-store', 'location': './', 'referrer-policy': 'no-referrer' })
       res.end()

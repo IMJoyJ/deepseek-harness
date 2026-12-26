@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
-import { BrowserAuth, browserDeviceIdentity } from '../src/browser-auth.ts'
+import { BrowserAuth, browserDeviceIdentity, isLoopbackDangerBypass } from '../src/browser-auth.ts'
 import type { BrowserLoginLedger, BrowserLoginAdmission } from '../src/browser-auth.ts'
 import type { ConnectionIndexRequest, ConnectionIndexResponse } from '../src/types.ts'
 import { RecordCredentials } from './browser-credentials.ts'
@@ -752,5 +752,49 @@ describe('BrowserAuth', () => {
 
     await expect(createAuth(new RecordCredentials(), Number.MAX_SAFE_INTEGER))
       .rejects.toThrow('host-authentication-token: cookieMaxAgeDays exceeds the safe timestamp range')
+  })
+
+  describe('loopback trust exemption', () => {
+    const savedMode = process.env.DSH_PERMISSION_MODE
+    afterEach(() => {
+      if (savedMode === undefined) delete process.env.DSH_PERMISSION_MODE
+      else process.env.DSH_PERMISSION_MODE = savedMode
+    })
+
+    it('trusts every loopback request without a cookie when fully delegated without fabricating a browser login', async () => {
+      process.env.DSH_PERMISSION_MODE = 'danger-full-access'
+      const auth = await createAuth(new RecordCredentials())
+      expect(isLoopbackDangerBypass({ headers: { host: '127.0.0.1:3080' } })).toBe(true)
+      expect(isLoopbackDangerBypass({ headers: { host: 'localhost:3080' } })).toBe(true)
+      expect(isLoopbackDangerBypass({ headers: { host: 'localhost' } })).toBe(true)
+      expect(isLoopbackDangerBypass({ headers: { host: '[::1]:3080' } })).toBe(true)
+      const ipv4MappedLoopback = { headers: { host: '127.0.0.1:3080' }, socket: { destroyed: false, remoteAddress: '::ffff:127.0.0.1' } }
+      const lanRemote = { headers: { host: '127.0.0.1:3080' }, socket: { destroyed: false, remoteAddress: '192.168.1.50' } }
+      expect(isLoopbackDangerBypass(ipv4MappedLoopback)).toBe(true)
+      expect(isLoopbackDangerBypass(lanRemote)).toBe(false)
+      expect(isLoopbackDangerBypass({ headers: { host: '192.168.1.20:3080' } })).toBe(false)
+      expect(isLoopbackDangerBypass({ headers: {} })).toBe(false)
+      const res = response()
+      expect(auth.authorizeIndex(request('/', '127.0.0.1:3080'), res.value)).toBe(true)
+      // Browser credential verification stays strict so device-hub ledgers never receive fabricated logins.
+      expect(auth.authenticateBrowser({ headers: { host: '127.0.0.1:3080' } }, false)).toBeUndefined()
+    })
+
+    it('keeps cookie-required authentication outside the exemption', async () => {
+      delete process.env.DSH_PERMISSION_MODE
+      const auth = await createAuth(new RecordCredentials())
+      expect(isLoopbackDangerBypass({ headers: { host: '127.0.0.1:3080' } })).toBe(false)
+      expect(auth.authenticateBrowser({ headers: { host: '127.0.0.1:3080' } }, false)).toBeUndefined()
+      process.env.DSH_PERMISSION_MODE = 'workspace-write'
+      expect(isLoopbackDangerBypass({ headers: { host: '127.0.0.1:3080' } })).toBe(false)
+    })
+
+    it('rescues a stale loopback launch token with the clean-URL redirect', async () => {
+      process.env.DSH_PERMISSION_MODE = 'danger-full-access'
+      const auth = await createAuth(new RecordCredentials())
+      const res = response()
+      expect(auth.authorizeIndex(request('/?token=stale', '127.0.0.1:3080'), res.value)).toBe(false)
+      expect(res.state).toMatchObject({ status: 303, headers: { location: './' } })
+    })
   })
 })
