@@ -36,12 +36,16 @@ export class ModelCatalogDirectory {
   private inflight: Promise<ModelCatalog> | undefined
   /** Readers follow the latest request even if an invalidation supersedes their own. */
   private pending: PromiseWithResolvers<ModelCatalogState> | undefined
+  private reloadScheduled = false
+  private readonly modelsRemote: Pick<ClientContext['remote']['models'], 'catalog'>
 
   /**
    * @param ctx - the providing plugin's context, whose `remote:models`
    * namespace carries the Host-generation catalog.
    */
-  constructor(private readonly ctx: ClientContext) {}
+  constructor(ctx: ClientContext) {
+    this.modelsRemote = ctx.remote.models
+  }
 
   /**
    * Return the current generation's catalog, sharing its one in-flight load.
@@ -52,7 +56,7 @@ export class ModelCatalogDirectory {
     if (state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
     if (this.inflight !== undefined) return this.inflight
     const generation = this.generation
-    const operation = this.ctx.remote.models.catalog().then((response) => {
+    const operation = this.modelsRemote.catalog().then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
@@ -107,17 +111,40 @@ export class ModelCatalogDirectory {
   private invalidate(clear = false): void {
     this.generation += 1
     this.inflight = undefined
-    const value = clear ? null : this.store.getSnapshot().value
+    const prev = this.store.getSnapshot()
+    const value = clear ? null : prev.value
+    // A refresh volley republishes nothing when the state is already idle.
+    if (prev.status === 'idle' && prev.value === value && prev.error === null) return
     this.store.set({ value, status: 'idle', error: null })
   }
 
   /**
+   * Coalesced reload: a volley of refresh events collapses into ONE RPC on the
+   * microtask boundary. Skips the reload if a synchronous load/reset already moved
+   * the store out of `idle`.
+   */
+  private scheduleReload(): void {
+    if (this.reloadScheduled) return
+    this.reloadScheduled = true
+    queueMicrotask(() => {
+      this.reloadScheduled = false
+      if (this.store.getSnapshot().status === 'idle') {
+        void this.load().catch(() => { /* the selector exposes the shared error */ })
+      }
+    })
+  }
+
+  /**
    * Invalidate and reload the catalog after a Host-side model input changes.
+   * Multiple calls in the same synchronous turn coalesce into one RPC.
    * @returns Settlement after the latest read publishes its catalog or error.
    */
   async refresh(): Promise<void> {
+    this.pending ??= Promise.withResolvers<ModelCatalogState>()
+    const pending = this.pending.promise
     this.invalidate()
-    await this.read()
+    this.scheduleReload()
+    await pending
   }
 
   /** Clear Host-specific values and load the replacement Host generation. */

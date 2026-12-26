@@ -33,12 +33,21 @@ export class ModelDirectoryResolver extends Service {
 
   private readonly live: LiveState = { directories: new WeakMapWithValues() }
   private readonly catalog: ModelCatalogDirectory
+  /**
+   * Host session/subagent Remote namespaces captured on the construction
+   * context so methods run safely behind the caller-ctx tracker regardless
+   * of whether the caller's inject scope declares these sibling subservices.
+   */
+  private readonly sessionRemote: Pick<Context['remote']['session'], 'selectModel'>
+  private readonly subagentsRemote: Pick<Context['remote']['subagents'], 'selectModelByUser'>
 
   /**
    * @param ctx - owning root context (the service registers itself as `models`).
    */
   constructor(ctx: Context) {
     super(ctx, 'modelDirectories')
+    this.sessionRemote = ctx.remote.session
+    this.subagentsRemote = ctx.remote.subagents
     this.catalog = new ModelCatalogDirectory(ctx)
     void this.catalog.read()
     ctx.on('connection/reset', () => {
@@ -97,8 +106,8 @@ export class ModelDirectoryResolver extends Service {
       (selection) => {
         const address = sessions.subagentAddress(sessionId)
         return address === undefined
-          ? this.ctx.remote.session.selectModel({ sessionId, ...selection })
-          : this.ctx.remote.subagents.selectModelByUser({
+          ? this.sessionRemote.selectModel({ sessionId, ...selection })
+          : this.subagentsRemote.selectModelByUser({
             childSessionId: sessionId, ...selection,
           })
       },
