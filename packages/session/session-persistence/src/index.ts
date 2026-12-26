@@ -180,6 +180,15 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     sessionPersistence: SessionPersistence
   }
+
+  interface Events {
+    /**
+     * Emitted after a stored session is durably removed from persistence.
+     * @param sessionId - removed session identity.
+     * @mode emit
+     */
+    'session-persistence/removed'(sessionId: SessionId): void
+  }
 }
 
 /**

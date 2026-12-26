@@ -140,6 +140,13 @@ export interface AgentFactory {
    * @returns the owned handle after both announcements complete.
    */
   start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle>
+  /**
+   * Stop and dispose the live agent owned by this factory for `id`, draining
+   * its scope and closing its persistence write handle before returning.
+   * @param id - shared agent/session identity to tear down.
+   * @returns `true` when a live agent was found and disposed, or `false` when none was active.
+   */
+  dispose?(id: SessionId): Promise<boolean>
 }
 
 /** Thrown when create/resume is called before an agent factory is registered. */
@@ -534,6 +541,19 @@ export class AgentRegistry extends Service {
       entry.announcing = false
       if (entry.detachRequested) this.detachEntered(entry)
     }
+  }
+
+  /**
+   * Stop and dispose a live agent created through the registered factory,
+   * draining its turn, scope, and persistence write handle before returning.
+   * Safe to call when no agent is active for `id` (returns `false`).
+   * @param id - shared agent/session identity to dispose.
+   * @returns `true` when a live factory-owned agent was disposed, or `false` when none was active.
+   */
+  async dispose(id: SessionId): Promise<boolean> {
+    const factory = this.factory?.target
+    if (factory?.dispose === undefined) return false
+    return await factory.dispose(id)
   }
 
   /**

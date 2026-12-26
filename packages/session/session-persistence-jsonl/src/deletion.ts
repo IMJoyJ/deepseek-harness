@@ -46,6 +46,11 @@ export interface JsonlDeletionOwner {
    */
   forgetDeleted(id: SessionId, dir: string): void
   /**
+   * Notify listeners after a stored session has been removed and its lock released.
+   * @param id - the deleted session.
+   */
+  notifyRemoved(id: SessionId): void
+  /**
    * Report residue that a failed removal left for a later listing.
    * @param path - the residue directory.
    * @param error - the removal failure.
@@ -99,6 +104,7 @@ export class JsonlSessionDeletionReservation implements SessionDeletionReservati
     this.state = 'deleted'
     this.owner.forgetDeleted(this.id, dir)
     await this.owner.endReservation(this.id, this.lease)
+    this.owner.notifyRemoved(this.id)
     try {
       await rm(residue, { recursive: true, force: true })
     } catch (error: unknown) {

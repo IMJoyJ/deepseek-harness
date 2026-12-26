@@ -392,6 +392,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
         if (dirname(path) === dir) this.listedHeaders.delete(path)
       }
     },
+    notifyRemoved: (id) => {
+      this.ctx.emit('session-persistence/removed', id)
+    },
     reportResidue: (path, error) => {
       this.ctx.logger.warn(`${name}: deleted session residue "${path}" remains until a later listing removes it: ${String(error)}`)
     },

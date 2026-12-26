@@ -462,4 +462,21 @@ describe('JSONL session deletion', () => {
     expect(migrations.prepared).toBe(0)
     expect(await readdir(sessionDir(root, undefined, id('old-child')))).toEqual(['session.v3.jsonl'])
   })
+
+  it('emits session-persistence/removed only after deleting a stored session', async () => {
+    const root = await freshRoot()
+    const { ctx, persistence } = await mount(root)
+    const removed: SessionId[] = []
+    ctx.on('session-persistence/removed', (sessionId) => { removed.push(sessionId) })
+
+    const missing = await persistence.reserveDeletion(id('missing'))
+    await missing.delete()
+    expect(removed).toEqual([])
+
+    await stored(persistence, 'doomed')
+    const reservation = await persistence.reserveDeletion(id('doomed'))
+    await reservation.delete()
+    expect(removed).toEqual([id('doomed')])
+    expect(await persistence.stat(id('doomed'))).toBeUndefined()
+  })
 })

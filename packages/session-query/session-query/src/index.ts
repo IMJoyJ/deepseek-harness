@@ -139,6 +139,9 @@ export abstract class SessionQueryEngine extends Service {
   /** Register the Session-list metadata projection for this service's lifetime. */
   protected async [Service.init](): Promise<void> {
     this._listMetadata = await this.ctx.sessionProjections.register(sessionListMetadataDefinition)
+    this.ctx.on('session-persistence/removed', (sessionId) => {
+      this._observations.evict(sessionId)
+    })
   }
 
   /**
