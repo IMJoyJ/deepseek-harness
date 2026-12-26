@@ -2840,6 +2840,7 @@ describe('default one-shot summarizer', () => {
 
       - Output only the checkpoint text: do not call any tool.
       - If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.
+      - If a prior checkpoint contains a "## Pinned" section (user-pinned facts, character/world rules, or hard constraints), preserve that "## Pinned" section verbatim at the end of your output unless the user explicitly contradicts or removes an item in later messages.
       "
     `)
   })
